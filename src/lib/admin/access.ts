@@ -1,11 +1,10 @@
 import { supabase } from "@/integrations/supabase/client";
+import type { AppRole } from "@/lib/admin/permissions";
 
-const DASHBOARD_ROLES = ["admin", "super_admin"] as const;
+const DASHBOARD_ROLES: AppRole[] = ["super_admin", "admin", "editor", "viewer"];
 
-type AdminRole = (typeof DASHBOARD_ROLES)[number];
-
-function isDashboardRole(role: string | null): role is AdminRole {
-  return role === "admin" || role === "super_admin";
+function isDashboardRole(role: string | null): role is AppRole {
+  return DASHBOARD_ROLES.includes(role as AppRole);
 }
 
 async function findAdminRole(column: "user_id" | "id" | "email", value: string) {
@@ -20,14 +19,32 @@ async function findAdminRole(column: "user_id" | "id" | "email", value: string) 
   return data.role;
 }
 
+async function findUserRoles(userId: string) {
+  const { data, error } = await supabase
+    .from("user_roles")
+    .select("role")
+    .eq("user_id", userId)
+    .in("role", DASHBOARD_ROLES);
+
+  if (error || !data) return [];
+  return data.map((row) => row.role).filter(isDashboardRole);
+}
+
 export async function getDashboardRoles(userId: string, email?: string | null) {
   try {
-    const role =
-      (await findAdminRole("user_id", userId)) ??
-      (await findAdminRole("id", userId)) ??
-      (email ? await findAdminRole("email", email) : null);
+    const roles = new Set<AppRole>(await findUserRoles(userId));
 
-    return role ? [role] : [];
+    const adminRoles = await Promise.all([
+      findAdminRole("user_id", userId),
+      findAdminRole("id", userId),
+      email ? findAdminRole("email", email) : Promise.resolve(null),
+    ]);
+
+    for (const role of adminRoles) {
+      if (role) roles.add(role);
+    }
+
+    return DASHBOARD_ROLES.filter((role) => roles.has(role));
   } catch {
     return [];
   }
