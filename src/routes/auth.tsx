@@ -4,6 +4,7 @@ import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { Logo } from "@/components/Logo";
 import { userHasDashboardAccess } from "@/lib/admin/access";
 import { AUTH_INITIATE_PATH, DEFAULT_POST_AUTH_PATH } from "@/lib/auth";
+import { resolvePrimaryRole } from "@/lib/admin/permissions";
 
 type AuthSearch = {
   error?: string;
@@ -40,8 +41,7 @@ async function logAdminLookup(user: { id: string; email?: string | null }) {
     if (data) results.push(...data);
   }
 
-  const role =
-    results.find((admin) => admin.role === "admin" || admin.role === "super_admin")?.role ?? null;
+  const role = resolvePrimaryRole(results.map((admin) => admin.role));
   console.log("[admin auth] role value", role);
 }
 
