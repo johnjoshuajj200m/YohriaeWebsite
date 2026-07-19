@@ -10,7 +10,8 @@ const rangeSchema = z.object({
 });
 
 export type AdminAnalyticsResponse =
-  { ok: true; analytics: Ga4AnalyticsData } | { ok: false; error: string; details?: string };
+  | { ok: true; analytics: Ga4AnalyticsData }
+  | { ok: false; error: string; details?: string };
 
 function errorMessage(error: unknown) {
   return String(error instanceof Error ? error.message : error);
