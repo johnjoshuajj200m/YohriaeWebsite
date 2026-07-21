@@ -9,10 +9,13 @@ type NitroApiEvent = {
 export default async function (event: NitroApiEvent) {
   const request = event.req ?? event.request;
   if (!request) {
-    return new Response(JSON.stringify({ ok: false, error: "Missing request on /api/ga4/status" }), {
-      status: 500,
-      headers: { "content-type": "application/json; charset=utf-8" },
-    });
+    return new Response(
+      JSON.stringify({ ok: false, error: "Missing request on /api/ga4/status" }),
+      {
+        status: 500,
+        headers: { "content-type": "application/json; charset=utf-8" },
+      },
+    );
   }
   return respondToGa4StatusRequest(request);
 }

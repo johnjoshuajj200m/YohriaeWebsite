@@ -35,9 +35,8 @@ export async function respondToGa4StatusRequest(request: Request): Promise<Respo
   }
 
   try {
-    const { assertAnalyticsAccess, getAuthenticatedUserId } = await import(
-      "@/lib/admin/analytics-handler.server"
-    );
+    const { assertAnalyticsAccess, getAuthenticatedUserId } =
+      await import("@/lib/admin/analytics-handler.server");
     const auth = await getAuthenticatedUserId(request);
     if (!auth.ok) {
       const status = auth.error.startsWith("Unauthorized") ? 401 : 500;
