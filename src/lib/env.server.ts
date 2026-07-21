@@ -99,9 +99,7 @@ export function validateNewsletterEnv(): EnvValidation {
   if (!readResendApiKey()) missing.push("RESEND_API_KEY");
 
   const from = readNewsletterFromEmail();
-  if (!from) {
-    missing.push("NEWSLETTER_FROM_EMAIL");
-  } else if (!looksLikeEmail(parseFromAddress(from))) {
+  if (from && !looksLikeEmail(parseFromAddress(from))) {
     return {
       ok: false,
       missing: ["NEWSLETTER_FROM_EMAIL"],
@@ -111,9 +109,7 @@ export function validateNewsletterEnv(): EnvValidation {
   }
 
   const recipientsRaw = readAdminNotificationEmailsRaw();
-  if (!recipientsRaw) {
-    missing.push("ADMIN_NOTIFICATION_EMAILS");
-  } else {
+  if (recipientsRaw) {
     const recipients = recipientsRaw
       .split(",")
       .map((e) => e.trim())
