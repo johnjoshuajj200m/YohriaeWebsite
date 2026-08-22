@@ -31,7 +31,7 @@ function unhandledAnalyticsResponse(error: unknown): AdminAnalyticsResponse {
   };
 }
 
-async function assertAnalyticsAccess(
+export async function assertAnalyticsAccess(
   userId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
@@ -59,21 +59,10 @@ async function assertAnalyticsAccess(
   }
 }
 
-async function getAuthenticatedUserId(
+export async function getAuthenticatedUserId(
   request: Request,
 ): Promise<{ ok: true; userId: string } | { ok: false; error: string }> {
   try {
-    const publicEnv = validateSupabasePublicEnv();
-    if (!publicEnv.ok) {
-      return { ok: false, error: publicEnv.message };
-    }
-
-    const SUPABASE_URL = readSupabaseUrl();
-    const SUPABASE_PUBLISHABLE_KEY = readSupabaseAnonKey();
-    if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
-      return { ok: false, error: publicEnv.message };
-    }
-
     const authHeader = request.headers.get("authorization");
     if (!authHeader?.startsWith("Bearer ")) {
       return { ok: false, error: "Unauthorized: sign in to view analytics." };
@@ -82,6 +71,17 @@ async function getAuthenticatedUserId(
     const token = authHeader.replace("Bearer ", "").trim();
     if (!token) {
       return { ok: false, error: "Unauthorized: missing access token." };
+    }
+
+    const publicEnv = validateSupabasePublicEnv();
+    if (!publicEnv.ok) {
+      return { ok: false, error: "Analytics authentication is unavailable." };
+    }
+
+    const SUPABASE_URL = readSupabaseUrl();
+    const SUPABASE_PUBLISHABLE_KEY = readSupabaseAnonKey();
+    if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
+      return { ok: false, error: "Analytics authentication is unavailable." };
     }
 
     const { createClient } = await import("@supabase/supabase-js");
@@ -109,6 +109,18 @@ export async function runAdminAnalyticsRequest(
   try {
     console.info("[ga4] Analytics request, range:", range);
 
+    const auth = await getAuthenticatedUserId(request);
+    if (!auth.ok) {
+      console.error("[ga4] Analytics auth failed:", auth.error);
+      return { ok: false, error: auth.error };
+    }
+
+    const access = await assertAnalyticsAccess(auth.userId);
+    if (!access.ok) {
+      console.error("[ga4] Analytics access denied:", access.error);
+      return { ok: false, error: access.error };
+    }
+
     const ga4Env = validateGa4Env();
     if (!ga4Env.ok) {
       console.warn("[ga4] Analytics blocked —", ga4Env.message);
@@ -123,18 +135,6 @@ export async function runAdminAnalyticsRequest(
         credentials.details ?? "",
       );
       return { ok: false, error: credentials.error, details: credentials.details };
-    }
-
-    const auth = await getAuthenticatedUserId(request);
-    if (!auth.ok) {
-      console.error("[ga4] Analytics auth failed:", auth.error);
-      return { ok: false, error: auth.error };
-    }
-
-    const access = await assertAnalyticsAccess(auth.userId);
-    if (!access.ok) {
-      console.error("[ga4] Analytics access denied:", access.error);
-      return { ok: false, error: access.error };
     }
 
     const gaResult = await getGa4Analytics(range);
