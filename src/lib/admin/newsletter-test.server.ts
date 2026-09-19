@@ -6,6 +6,7 @@ import {
 } from "@/lib/newsletter.server";
 import { validateNewsletterEnv, validateSupabasePublicEnv } from "@/lib/env.server";
 import { jsonErrorResponse, jsonResponse } from "@/lib/api/json-response.server";
+import { getPermissions } from "@/lib/admin/permissions";
 
 function looksLikeEmail(value: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
@@ -115,10 +116,18 @@ async function assertNewsletterAccess(
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const [{ data: adminRow }, { data: roleRows }] = await Promise.all([
       supabaseAdmin.from("admins").select("role").eq("user_id", userId).maybeSingle(),
-      supabaseAdmin.from("user_roles").select("role").eq("user_id", userId).limit(1),
+      supabaseAdmin.from("user_roles").select("role").eq("user_id", userId),
     ]);
-    if (!adminRow && !(roleRows && roleRows.length > 0)) {
-      return { ok: false, error: "Forbidden: admin role required.", status: 403 };
+    const roles = [
+      ...(adminRow?.role ? [adminRow.role] : []),
+      ...((roleRows ?? []).map((row) => row.role).filter(Boolean) as string[]),
+    ];
+    if (!getPermissions(roles).canManageNewsletter) {
+      return {
+        ok: false,
+        error: "Forbidden: newsletter management requires an admin role.",
+        status: 403,
+      };
     }
     return { ok: true };
   } catch (err) {
@@ -212,7 +221,21 @@ export async function runNewsletterTest(
   }
 }
 
-export async function respondToNewsletterStatusRequest(): Promise<Response> {
+export async function respondToNewsletterStatusRequest(request: Request): Promise<Response> {
+  if (request.method !== "GET") {
+    return jsonErrorResponse("Method not allowed.", 405);
+  }
+
+  const auth = await getAuthenticatedAdminUserId(request);
+  if (!auth.ok) {
+    return jsonErrorResponse(auth.error, auth.status);
+  }
+
+  const access = await assertNewsletterAccess(auth.userId);
+  if (!access.ok) {
+    return jsonErrorResponse(access.error, access.status);
+  }
+
   try {
     const status = describeNewsletterStatus();
     return jsonResponse({ ok: true, status });
