@@ -4,8 +4,9 @@ import {
   getResendApiKey,
   sendResendEmail,
 } from "@/lib/newsletter.server";
-import { validateNewsletterEnv, validateSupabasePublicEnv } from "@/lib/env.server";
+import { validateNewsletterEnv } from "@/lib/env.server";
 import { jsonErrorResponse, jsonResponse } from "@/lib/api/json-response.server";
+import { requireAdminAccess } from "@/lib/admin/server-access.server";
 
 function looksLikeEmail(value: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
@@ -62,72 +63,12 @@ export function describeNewsletterStatus(): NewsletterStatus {
   };
 }
 
-async function getAuthenticatedAdminUserId(
-  request: Request,
-): Promise<{ ok: true; userId: string } | { ok: false; error: string; status: number }> {
-  try {
-    const publicEnv = validateSupabasePublicEnv();
-    if (!publicEnv.ok) {
-      return { ok: false, error: publicEnv.message, status: 500 };
-    }
-
-    const SUPABASE_URL = process.env.SUPABASE_URL?.trim() ?? process.env.VITE_SUPABASE_URL?.trim();
-    const SUPABASE_PUBLISHABLE_KEY =
-      process.env.SUPABASE_PUBLISHABLE_KEY?.trim() ??
-      process.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
-    if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
-      return { ok: false, error: publicEnv.message, status: 500 };
-    }
-    const authHeader = request.headers.get("authorization");
-    if (!authHeader?.startsWith("Bearer ")) {
-      return {
-        ok: false,
-        error: "Unauthorized: sign in as an admin to use this endpoint.",
-        status: 401,
-      };
-    }
-    const token = authHeader.replace("Bearer ", "").trim();
-    if (!token) return { ok: false, error: "Unauthorized: missing access token.", status: 401 };
-
-    const { createClient } = await import("@supabase/supabase-js");
-    const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-      global: { headers: { Authorization: `Bearer ${token}` } },
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    const { data, error } = await supabase.auth.getUser(token);
-    if (error || !data.user) {
-      return { ok: false, error: "Unauthorized: invalid session.", status: 401 };
-    }
-    return { ok: true, userId: data.user.id };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "Could not verify admin session.",
-      status: 500,
-    };
-  }
-}
-
-async function assertNewsletterAccess(
-  userId: string,
-): Promise<{ ok: true } | { ok: false; error: string; status: number }> {
-  try {
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const [{ data: adminRow }, { data: roleRows }] = await Promise.all([
-      supabaseAdmin.from("admins").select("role").eq("user_id", userId).maybeSingle(),
-      supabaseAdmin.from("user_roles").select("role").eq("user_id", userId).limit(1),
-    ]);
-    if (!adminRow && !(roleRows && roleRows.length > 0)) {
-      return { ok: false, error: "Forbidden: admin role required.", status: 403 };
-    }
-    return { ok: true };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (message.includes("Missing Supabase")) {
-      return { ok: false, error: "Supabase server configuration is missing.", status: 500 };
-    }
-    return { ok: false, error: message, status: 500 };
-  }
+function requireNewsletterManager(request: Request) {
+  return requireAdminAccess(request, {
+    isAllowed: (permissions) => permissions.canManageNewsletter,
+    unauthorizedMessage: "Unauthorized: sign in as an admin to use this endpoint.",
+    forbiddenMessage: "Forbidden: newsletter management requires an admin role.",
+  });
 }
 
 export async function runNewsletterTest(
@@ -212,8 +153,13 @@ export async function runNewsletterTest(
   }
 }
 
-export async function respondToNewsletterStatusRequest(): Promise<Response> {
+export async function respondToNewsletterStatusRequest(request: Request): Promise<Response> {
   try {
+    const access = await requireNewsletterManager(request);
+    if (!access.ok) {
+      return jsonErrorResponse(access.error, access.status);
+    }
+
     const status = describeNewsletterStatus();
     return jsonResponse({ ok: true, status });
   } catch (err) {
@@ -227,37 +173,12 @@ export async function respondToNewsletterTestRequest(request: Request): Promise<
     return jsonErrorResponse("Method not allowed.", 405);
   }
 
-  const auth = await getAuthenticatedAdminUserId(request);
-  if (!auth.ok) {
-    return jsonErrorResponse(auth.error, auth.status);
-  }
-
-  const access = await assertNewsletterAccess(auth.userId);
+  const access = await requireNewsletterManager(request);
   if (!access.ok) {
     return jsonErrorResponse(access.error, access.status);
   }
 
-  let triggeredByEmail: string | null = null;
-  try {
-    const SUPABASE_URL = process.env.SUPABASE_URL?.trim() ?? process.env.VITE_SUPABASE_URL?.trim();
-    const SUPABASE_PUBLISHABLE_KEY =
-      process.env.SUPABASE_PUBLISHABLE_KEY?.trim() ??
-      process.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
-    if (SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY) {
-      const token = request.headers.get("authorization")?.replace("Bearer ", "").trim() ?? "";
-      const { createClient } = await import("@supabase/supabase-js");
-      const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-        global: { headers: { Authorization: `Bearer ${token}` } },
-        auth: { persistSession: false, autoRefreshToken: false },
-      });
-      const { data } = await supabase.auth.getUser(token);
-      triggeredByEmail = data.user?.email ?? null;
-    }
-  } catch {
-    triggeredByEmail = null;
-  }
-
-  const result = await runNewsletterTest(triggeredByEmail);
+  const result = await runNewsletterTest(access.email);
   const status = result.ok ? 200 : 500;
   return jsonResponse(result as unknown as Record<string, unknown>, status);
 }
