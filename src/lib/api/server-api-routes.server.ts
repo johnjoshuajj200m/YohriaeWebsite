@@ -29,8 +29,17 @@ export async function respondToAnalyticsApiRequestLazy(request: Request): Promis
   }
 }
 
-export async function respondToGa4StatusRequest(): Promise<Response> {
+export async function respondToGa4StatusRequest(request: Request): Promise<Response> {
   try {
+    const { DASHBOARD_ACCESS_ROLES, requireServerAdminAccess } =
+      await import("@/lib/admin/server-access.server");
+    const access = await requireServerAdminAccess(
+      request,
+      DASHBOARD_ACCESS_ROLES,
+      "Forbidden: analytics access requires an admin dashboard role.",
+    );
+    if (!access.ok) return jsonErrorResponse(access.error, access.status);
+
     const { describeGa4Config } = await import("@/lib/admin/ga4.server");
     const status = describeGa4Config();
     return jsonResponse({ ok: true, status });
@@ -50,10 +59,10 @@ export async function respondToNewsletterTestRequestLazy(request: Request): Prom
   }
 }
 
-export async function respondToNewsletterStatusRequestLazy(): Promise<Response> {
+export async function respondToNewsletterStatusRequestLazy(request: Request): Promise<Response> {
   try {
     const { respondToNewsletterStatusRequest } = await import("@/lib/admin/newsletter-test.server");
-    return await respondToNewsletterStatusRequest();
+    return await respondToNewsletterStatusRequest(request);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error("[newsletter-status] unhandled error", error);
@@ -73,7 +82,7 @@ export async function dispatchServerApiRoute(request: Request): Promise<Response
   }
 
   if (path === GA4_STATUS_API_PATH) {
-    return respondToGa4StatusRequest();
+    return respondToGa4StatusRequest(request);
   }
 
   if (path === NEWSLETTER_TEST_API_PATH) {
@@ -81,7 +90,7 @@ export async function dispatchServerApiRoute(request: Request): Promise<Response
   }
 
   if (path === NEWSLETTER_STATUS_API_PATH) {
-    return respondToNewsletterStatusRequestLazy();
+    return respondToNewsletterStatusRequestLazy(request);
   }
 
   return null;
