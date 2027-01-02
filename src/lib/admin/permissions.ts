@@ -50,7 +50,7 @@ export function getPermissions(roles: string[]): AdminPermissions {
     canDeleteMessages: isAdmin,
     canManageNewsletter: isAdmin,
     canDeleteNewsletter: isAdmin,
-    canManageUsers: isAdmin,
+    canManageUsers: isSuperAdmin,
     canManageSettings: isAdmin,
   };
 }
